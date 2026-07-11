@@ -117,6 +117,37 @@ fn put_shortfall_error(
     Error::CloseGroupShortfall(shortfall_message)
 }
 
+/// Base settle before the first chunk-get retry re-walks the DHT.
+const RETRY_SETTLE_BASE: Duration = Duration::from_millis(150);
+
+/// Upper bound on the retry settle. Caps the exponential schedule so no single
+/// retry ever adds more than this to a download's tail latency.
+const RETRY_SETTLE_CAP: Duration = Duration::from_millis(400);
+
+/// Backoff before a chunk-get retry re-walks the close group.
+///
+/// The retry only fires after a *reachability* failure (most peers timed out or
+/// hit transport errors) — never on the happy path or on an authoritative
+/// unanimous `NotFound`. Its purpose is to let in-flight transport state
+/// quiesce before re-walking the DHT; a full second (the previous fixed value)
+/// is far more than transport needs on a healthy or merely-thin routing table
+/// and added a flat ~1 s to the tail latency of every single-retry download.
+///
+/// This returns a short, capped exponential schedule ([`RETRY_SETTLE_BASE`]
+/// doubling per attempt, clamped to [`RETRY_SETTLE_CAP`]) so the common
+/// transient case pays ~150 ms instead of 1 s while still giving transport a
+/// beat to settle. `attempt` is 0-based (0 = the first retry). The schedule is
+/// `150 ms, 300 ms, 400 ms, 400 ms, …`.
+fn retry_settle_delay(attempt: u32) -> Duration {
+    let factor = 2u128.saturating_pow(attempt);
+    let millis = RETRY_SETTLE_BASE
+        .as_millis()
+        .saturating_mul(factor)
+        .min(RETRY_SETTLE_CAP.as_millis());
+    // `millis <= RETRY_SETTLE_CAP` (400) by construction, so the cast is exact.
+    Duration::from_millis(millis as u64)
+}
+
 /// Result of one sweep over a chunk's close group.
 ///
 /// Either we got the chunk from some peer, or every peer in the group
@@ -723,11 +754,12 @@ impl Client {
             first.queried, first.not_found, first.timeout, first.network_err, first.protocol_err,
         );
 
-        // Brief settle so any in-flight transport state can quiesce before
-        // we re-walk the DHT. Keep this small so we don't add meaningful
-        // latency to the genuinely-lost case (we already paid for one full
-        // close-group sweep before getting here).
-        tokio::time::sleep(Duration::from_secs(1)).await;
+        // Brief settle so any in-flight transport state can quiesce before we
+        // re-walk the DHT. A short, capped backoff (see `retry_settle_delay`)
+        // rather than a flat 1 s: the genuinely-lost case already paid for one
+        // full close-group sweep before reaching here, so the settle must not
+        // add meaningful tail latency on top.
+        tokio::time::sleep(retry_settle_delay(0)).await;
 
         // If the retry's DHT lookup itself fails, treat that as "still
         // couldn't find" rather than escalating the error — matches the
@@ -1344,5 +1376,20 @@ mod tests {
                 "non-merkle proof tag {tag:#x} should ignore merkle timeout {absurd_merkle_timeout}",
             );
         }
+    }
+
+    /// The retry settle backoff is sub-second, monotonic up to the cap, and
+    /// never exceeds `RETRY_SETTLE_CAP`. Guards against a regression back to a
+    /// flat 1 s (or worse) tail-latency penalty on single-retry downloads.
+    #[test]
+    fn retry_settle_delay_is_sub_second_and_capped() {
+        assert_eq!(retry_settle_delay(0), Duration::from_millis(150));
+        assert_eq!(retry_settle_delay(1), Duration::from_millis(300));
+        // 150 * 2^2 = 600 -> clamped to the 400 ms cap, and stays there.
+        assert_eq!(retry_settle_delay(2), Duration::from_millis(400));
+        assert_eq!(retry_settle_delay(3), Duration::from_millis(400));
+        assert!(retry_settle_delay(32) <= RETRY_SETTLE_CAP);
+        // The common (first) retry is well under the old fixed 1 s.
+        assert!(retry_settle_delay(0) < Duration::from_secs(1));
     }
 }
