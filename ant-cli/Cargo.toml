@@ -11,6 +11,10 @@ readme = "../README.md"
 name = "ant"
 path = "src/main.rs"
 
+[[bench]]
+name = "files"
+harness = false
+
 [dependencies]
 ant-core = { path = "../ant-core" }
 anyhow = "1"
@@ -26,3 +30,9 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+# `benches/files.rs` — opt-in upload/download throughput bench (needs a devnet).
+criterion = "0.5"
+rand = "0.8"
+tempfile = "3"
