@@ -1,0 +1,101 @@
+# cargo-deny configuration for the ant-client workspace (ant-core + ant-cli).
+#
+# This is ADDITIVE to the existing `cargo audit` job in
+# `.github/workflows/ci.yml`, not a replacement. `cargo audit` scans the RustSec
+# advisory DB; `cargo deny` additionally enforces LICENSE compliance,
+# BANNED / DUPLICATE dependency detection, and SOURCE allow-listing — none of
+# which `cargo audit` can do.
+#
+# The CI `cargo-deny` job gates on `check bans licenses sources` (see ci.yml).
+# Advisories are intentionally NOT double-gated on every PR: the existing
+# `cargo audit` job already scans the advisory DB. The [advisories] section
+# below documents the same waiver policy so a manual `cargo deny check
+# advisories` uses it, but CI does not enforce it.
+#
+# Policy summary:
+#   - Licenses: the workspace crates are MIT OR Apache-2.0, but the dependency
+#     graph deliberately includes copyleft crates —
+#         AGPL-3.0 -> saorsa-core
+#         GPL-3.0  -> evmlib, self_encryption
+#     — so those are explicitly allowed alongside the permissive set. The
+#     allow-list is scoped to EXACTLY the SPDX ids the current Cargo.lock pulls
+#     (verified with `cargo deny list`), so there are no "license not
+#     encountered" warnings.
+#   - Bans: duplicate versions are surfaced as a warning (the graph has known
+#     transitive duplicates); tighten to "deny" once `cargo tree -d` is clean.
+#   - Sources: crates.io only. The current lockfile has no git sources.
+
+[graph]
+targets = [
+    { triple = "x86_64-unknown-linux-gnu" },
+    { triple = "x86_64-apple-darwin" },
+    { triple = "x86_64-pc-windows-msvc" },
+    { triple = "aarch64-unknown-linux-gnu" },
+    { triple = "aarch64-apple-darwin" },
+]
+
+[licenses]
+# SPDX identifiers accepted anywhere in the dependency graph. Scoped to exactly
+# the set the current Cargo.lock encounters (`cargo deny list`); adding an
+# id that is not present would raise an "allowed license not encountered"
+# warning.
+allow = [
+    # Copyleft actually present (deliberate):
+    #   saorsa-core             -> AGPL-3.0
+    #   evmlib, self_encryption -> GPL-3.0
+    "AGPL-3.0",
+    "GPL-3.0",
+
+    # Permissive set actually present.
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "0BSD",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+confidence-threshold = 0.8
+
+[bans]
+# The graph has known unavoidable transitive duplicates; surface them without
+# failing CI. Tighten to "deny" once `cargo tree -d` is clean.
+multiple-versions = "warn"
+wildcards = "warn"
+highlight = "all"
+skip = []
+
+[advisories]
+# NOT gated by the CI `cargo-deny` job (which runs `check bans licenses
+# sources`); the existing `cargo audit` job scans advisories. Mirrors that job's
+# `--ignore` list so a manual `cargo deny check advisories` uses the same
+# policy. Re-triage and prune as fixed versions land upstream.
+ignore = [
+    "RUSTSEC-2023-0089",
+    "RUSTSEC-2024-0388",
+    "RUSTSEC-2024-0436",
+    "RUSTSEC-2025-0134",
+    "RUSTSEC-2025-0141",
+    "RUSTSEC-2026-0012",
+    "RUSTSEC-2026-0044",
+    "RUSTSEC-2026-0045",
+    "RUSTSEC-2026-0046",
+    "RUSTSEC-2026-0047",
+    "RUSTSEC-2026-0048",
+    "RUSTSEC-2026-0049",
+    "RUSTSEC-2026-0067",
+    "RUSTSEC-2026-0068",
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

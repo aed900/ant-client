@@ -191,3 +191,18 @@ jobs:
           --ignore RUSTSEC-2026-0049
           --ignore RUSTSEC-2026-0067
           --ignore RUSTSEC-2026-0068
+
+  # Additive supply-chain gate: license compliance, banned/duplicate deps, and
+  # source allow-listing -- things `cargo audit` above cannot check. Advisories
+  # are deliberately NOT re-checked here: the `cargo audit` job above already
+  # scans the RustSec DB, so this gate stays scoped to the checks cargo-audit
+  # cannot do and does not double-report (or conflict on) advisory triage.
+  cargo-deny:
+    name: Supply chain (cargo-deny)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run cargo-deny (licenses, bans, sources)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check bans licenses sources
