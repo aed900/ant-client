@@ -10,6 +10,7 @@ pub(crate) mod cached_merkle;
 pub(crate) mod cached_single;
 pub mod chunk;
 pub mod data;
+pub mod disk_cache;
 pub mod file;
 pub mod merkle;
 pub mod payment;
@@ -17,6 +18,7 @@ pub mod quote;
 
 use crate::data::client::adaptive::{AdaptiveConfig, AdaptiveController, ChannelStart, Outcome};
 use crate::data::client::cache::ChunkCache;
+use crate::data::client::disk_cache::DiskChunkCache;
 use crate::data::error::{Error, Result};
 use crate::data::network::Network;
 use crate::data::peer_cache;
@@ -351,6 +353,11 @@ pub struct Client {
     wallet: Option<Arc<Wallet>>,
     evm_network: Option<ant_protocol::evm::Network>,
     chunk_cache: ChunkCache,
+    /// Persistent on-disk chunk cache, sibling of `chunk_cache`. `None` when
+    /// disabled (`ANT_CHUNK_CACHE_SIZE=0`) or when the cache directory cannot
+    /// be created. Best-effort: every miss or I/O failure falls through to the
+    /// in-memory cache and then the network.
+    disk_cache: Option<DiskChunkCache>,
     next_request_id: AtomicU64,
     /// Adaptive concurrency controller: replaces the static
     /// quote/store concurrency knobs. See `adaptive` module.
@@ -385,6 +392,7 @@ impl Client {
             wallet: None,
             evm_network: None,
             chunk_cache: ChunkCache::default(),
+            disk_cache: DiskChunkCache::new(),
             next_request_id: AtomicU64::new(1),
             controller,
             persist_path,
@@ -420,6 +428,7 @@ impl Client {
             wallet: None,
             evm_network: None,
             chunk_cache: ChunkCache::default(),
+            disk_cache: DiskChunkCache::new(),
             next_request_id: AtomicU64::new(1),
             controller,
             persist_path,
@@ -493,6 +502,16 @@ impl Client {
     #[must_use]
     pub fn chunk_cache(&self) -> &ChunkCache {
         &self.chunk_cache
+    }
+
+    /// Get a reference to the persistent on-disk chunk cache, if enabled.
+    ///
+    /// Returns `None` when the cache is disabled (`ANT_CHUNK_CACHE_SIZE=0`) or
+    /// could not be initialized. Callers treat a `None` cache as a miss and
+    /// fall through to the network.
+    #[must_use]
+    pub fn disk_cache(&self) -> Option<&DiskChunkCache> {
+        self.disk_cache.as_ref()
     }
 
     /// Adaptive concurrency controller. Hot loops read

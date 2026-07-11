@@ -664,6 +664,21 @@ impl Client {
             self.chunk_cache().remove(address);
         }
 
+        // Persistent on-disk cache: consulted after the in-memory miss and
+        // before any network activity. `DiskChunkCache::get` re-derives and
+        // compares the content address internally (via `compute_address`), so
+        // a corrupted or tampered cache file is rejected exactly as a bad
+        // network response would be — content integrity is preserved.
+        if let Some(disk) = self.disk_cache() {
+            if let Some(cached) = disk.get(address).await {
+                debug!("Disk cache hit for chunk {}", hex::encode(address));
+                // Promote into the in-memory cache so a later fetch in this
+                // same process skips even the disk read.
+                self.chunk_cache().put(*address, cached.clone());
+                return Ok(Some(DataChunk::new(*address, cached)));
+            }
+        }
+
         let addr_hex = hex::encode(address);
 
         // First attempt against the current close-group view. A
@@ -691,6 +706,9 @@ impl Client {
         };
         if let Some(chunk) = first.chunk {
             self.chunk_cache().put(chunk.address, chunk.content.clone());
+            if let Some(disk) = self.disk_cache() {
+                disk.put(&chunk.address, &chunk.content).await;
+            }
             return Ok(Some(chunk));
         }
 
@@ -750,6 +768,9 @@ impl Client {
         if let Some(chunk) = retry.chunk {
             info!("chunk_get retry succeeded for {addr_hex}");
             self.chunk_cache().put(chunk.address, chunk.content.clone());
+            if let Some(disk) = self.disk_cache() {
+                disk.put(&chunk.address, &chunk.content).await;
+            }
             return Ok(Some(chunk));
         }
 
@@ -889,6 +910,9 @@ impl Client {
 
                 if let Ok(Some(chunk)) = &chunk_result {
                     self.chunk_cache().put(chunk.address, chunk.content.clone());
+                    if let Some(disk) = self.disk_cache() {
+                        disk.put(&chunk.address, &chunk.content).await;
+                    }
                 }
 
                 (
